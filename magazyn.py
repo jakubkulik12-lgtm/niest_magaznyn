@@ -2,45 +2,76 @@ import random
 import pandas as pd
 
 
+def _przelicz_wartosc(df: pd.DataFrame) -> pd.DataFrame:
+    """Przelicza kolumnę wartości zapasu w PLN dla całego DataFrame."""
+    df_out = df.copy()
+    df_out["liczba"] = df_out["liczba"].astype(int)
+    df_out["cena_pln"] = df_out["cena_pln"].astype(float)
+    df_out["wartosc_pln"] = (df_out["liczba"] * df_out["cena_pln"]).round(2)
+    return df_out
+
+
 def generuj_towary(seed: int = 42) -> pd.DataFrame:
-    """Generuje początkowy stan magazynu części rowerowych z użyciem powtarzalnego ziarna."""
+    """Generuje początkowy stan magazynu z ilością i ceną jednostkową w PLN."""
     rng = random.Random(seed)
-    produkty = [
-        "Opona MTB 29x2.25",
-        "Dętka 28 cali Presta",
-        "Łańcuch 11-rzędowy",
-        "Klocki hamulcowe żywiczne",
-        "Pedały platformowe aluminiowe",
-        "Kask rowerowy uniwersalny",
-        "Uchwyt na bidon",
+    katalog = [
+        ("Opona MTB 29x2.25", 119.0),
+        ("Dętka 28 cali Presta", 24.0),
+        ("Łańcuch 11-rzędowy", 89.0),
+        ("Klocki hamulcowe żywiczne", 39.0),
+        ("Pedały platformowe aluminiowe", 75.0),
+        ("Kask rowerowy uniwersalny", 149.0),
+        ("Uchwyt na bidon", 22.0),
     ]
     dane = [
-        {"nazwa": nazwa, "liczba": rng.randint(5, 35)}
-        for nazwa in produkty
+        {
+            "nazwa": nazwa,
+            "liczba": rng.randint(3, 30),
+            "cena_pln": cena,
+        }
+        for nazwa, cena in katalog
     ]
-    return pd.DataFrame(dane)
+    return _przelicz_wartosc(pd.DataFrame(dane))
 
 
-def przyjecie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
-    """Realizuje dostawę (przyjęcie) n sztuk towaru do magazynu."""
+def przyjecie(
+    df: pd.DataFrame,
+    nazwa: str,
+    n: int,
+    cena_pln: float | None = None,
+) -> pd.DataFrame:
+    """Realizuje przyjęcie (dostawę) n sztuk towaru do magazynu."""
     nazwa_czysta = nazwa.strip()
     if not nazwa_czysta:
         raise ValueError("Nazwa towaru nie może być pusta.")
     if n <= 0:
-        raise ValueError("Liczba sztuk przy dostawie musi być większa od zera.")
+        raise ValueError("Ilość przy przyjęciu musi być większa od zera.")
 
     nowy_df = df.copy()
-    # Szukamy towaru bez względu na wielkość liter
     maska = nowy_df["nazwa"].str.lower() == nazwa_czysta.lower()
 
     if maska.any():
-        # Bezpieczna aktualizacja w pandas 3.x bez przypisań łańcuchowych
-        nowy_df.loc[maska, "liczba"] = nowy_df.loc[maska, "liczba"] + int(n)
+        nowy_df.loc[maska, "liczba"] = nowy_df.loc[maska, "liczba"].astype(int) + int(n)
+        if cena_pln is not None:
+            if cena_pln <= 0:
+                raise ValueError("Cena jednostkowa musi być większa od zera.")
+            nowy_df.loc[maska, "cena_pln"] = float(cena_pln)
     else:
-        nowy_wiersz = pd.DataFrame([{"nazwa": nazwa_czysta, "liczba": int(n)}])
+        cena_nowego = float(cena_pln) if cena_pln is not None else 50.0
+        if cena_nowego <= 0:
+            raise ValueError("Cena jednostkowa musi być większa od zera.")
+        nowy_wiersz = pd.DataFrame(
+            [
+                {
+                    "nazwa": nazwa_czysta,
+                    "liczba": int(n),
+                    "cena_pln": cena_nowego,
+                }
+            ]
+        )
         nowy_df = pd.concat([nowy_df, nowy_wiersz], ignore_index=True)
 
-    return nowy_df
+    return _przelicz_wartosc(nowy_df)
 
 
 def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
@@ -49,20 +80,20 @@ def wydanie(df: pd.DataFrame, nazwa: str, n: int) -> pd.DataFrame:
     if not nazwa_czysta:
         raise ValueError("Nazwa towaru nie może być pusta.")
     if n <= 0:
-        raise ValueError("Liczba sztuk do wydania musi być większa od zera.")
+        raise ValueError("Ilość przy wydaniu musi być większa od zera.")
 
     nowy_df = df.copy()
     maska = nowy_df["nazwa"].str.lower() == nazwa_czysta.lower()
 
     if not maska.any():
-        raise ValueError(f"Brak towaru '{nazwa_czysta}' w kartotece magazynowej.")
+        raise ValueError(f"Brak towaru '{nazwa_czysta}' na stanie magazynowym.")
 
     aktualny_stan = int(nowy_df.loc[maska, "liczba"].iloc[0])
     if aktualny_stan < n:
         raise ValueError(
-            f"Niewystarczający stan dla '{nazwa_czysta}'. Dostępne: {aktualny_stan} szt., żądano: {n} szt."
+            f"Za mało towaru '{nazwa_czysta}'. Dostępne: {aktualny_stan} szt., żądano: {n} szt."
         )
 
-    # Przy stanie 0 wiersz pozostaje w tabeli zgodnie z wymaganiami
+    # Towar o stanie 0 zostaje w tabeli
     nowy_df.loc[maska, "liczba"] = aktualny_stan - int(n)
-    return nowy_df
+    return _przelicz_wartosc(nowy_df)
